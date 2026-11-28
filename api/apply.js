@@ -32,7 +32,7 @@ export default async function handler(req, res) {
   if (b.website) return res.status(200).json({ ok: true }); // honeypot: bots fill hidden fields
 
   const company = COMPANIES.find((c) => c.id === b.companyId);
-  if (!company) return res.status(400).json({ error: "Unknown company." });
+  if (!company) return res.status(400).json({ code: "unknown_company", error: "Unknown company." });
 
   const name = clean(b.name, 120);
   const email = clean(b.email, 160);
@@ -42,22 +42,22 @@ export default async function handler(req, res) {
   const message = String(b.message ?? "").trim().slice(0, 3000);
 
   if (!name || !position || !phone || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: "Please fill in your name, a valid email, phone and position." });
+    return res.status(400).json({ code: "missing_fields", error: "Please fill in your name, a valid email, phone and position." });
   }
 
   const file = b.resume || {};
   const ext = String(file.name || "").split(".").pop().toLowerCase();
   if (!ALLOWED[ext] || typeof file.data !== "string") {
-    return res.status(400).json({ error: "Please attach your resume as a PDF or Word file." });
+    return res.status(400).json({ code: "bad_file", error: "Please attach your resume as a PDF or Word file." });
   }
   const content = Buffer.from(file.data, "base64");
   if (content.length === 0 || content.length > MAX_FILE_BYTES) {
-    return res.status(400).json({ error: "Resume must be 3 MB or smaller." });
+    return res.status(400).json({ code: "file_too_big", error: "Resume must be 3 MB or smaller." });
   }
 
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.error("SMTP_USER / SMTP_PASS are not set");
-    return res.status(500).json({ error: "Applications are not set up yet. Please email the company directly." });
+    return res.status(500).json({ code: "not_configured", error: "Applications are not set up yet. Please email the company directly." });
   }
 
   const to = company.careersEmail || company.contact.email;
@@ -109,6 +109,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, company: company.name });
   } catch (err) {
     console.error("sendMail failed:", err);
-    return res.status(502).json({ error: "We couldn't send your application. Please try again later." });
+    return res.status(502).json({ code: "send_failed", error: "We couldn't send your application. Please try again later." });
   }
 }

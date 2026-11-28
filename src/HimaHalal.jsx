@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { COMPANIES } from "./companies";
+import { LangContext, initialLang, makeT, saveLang, useT } from "./i18n";
 
 const CATEGORIES = ["All", ...Array.from(new Set(COMPANIES.map((c) => c.category)))];
 const ALL_EXPORTS = new Set(COMPANIES.flatMap((c) => c.exports));
@@ -24,6 +25,7 @@ const readAsBase64 = (file) =>
   });
 
 function ApplyForm({ lockedCompanyId }) {
+  const t = useT();
   const empty = { company: lockedCompanyId || "", position: "", name: "", email: "", phone: "", experience: "", message: "", website: "" };
   const [form, setForm] = useState(empty);
   const [file, setFile] = useState(null);
@@ -38,12 +40,12 @@ function ApplyForm({ lockedCompanyId }) {
     if (!f) return setFile(null);
     const ext = "." + f.name.split(".").pop().toLowerCase();
     if (!RESUME_TYPES.includes(ext)) {
-      setStatus({ state: "error", msg: "Please choose a PDF or Word (.doc, .docx) file." });
+      setStatus({ state: "error", key: "err.badType" });
       e.target.value = "";
       return setFile(null);
     }
     if (f.size > MAX_RESUME_MB * 1024 * 1024) {
-      setStatus({ state: "error", msg: `Your resume is ${(f.size / 1048576).toFixed(1)} MB. Please upload a file of ${MAX_RESUME_MB} MB or less.` });
+      setStatus({ state: "error", key: "err.tooBig", vars: { size: (f.size / 1048576).toFixed(1), max: MAX_RESUME_MB } });
       e.target.value = "";
       return setFile(null);
     }
@@ -54,7 +56,7 @@ function ApplyForm({ lockedCompanyId }) {
     e.preventDefault();
     const company = COMPANIES.find((c) => c.id === (lockedCompanyId || form.company));
     if (!company) return;
-    if (!file) return setStatus({ state: "error", msg: "Please upload your resume." });
+    if (!file) return setStatus({ state: "error", key: "err.noResume" });
     setStatus({ state: "sending" });
     try {
       const data = await readAsBase64(file);
@@ -64,30 +66,30 @@ function ApplyForm({ lockedCompanyId }) {
         body: JSON.stringify({ ...form, companyId: company.id, resume: { name: file.name, data } }),
       });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(out.error || "Something went wrong. Please try again.");
+      if (!res.ok) {
+        // the server sends a code (e.g. "missing_fields") that we show in the visitor's language
+        return setStatus({ state: "error", key: out.code ? `err.${out.code}` : "err.generic" });
+      }
       setStatus({ state: "sent", company });
       setForm(empty);
       setFile(null);
       setFileKey((k) => k + 1);
-    } catch (err) {
-      setStatus({
-        state: "error",
-        msg: err.message === "Failed to fetch" ? "Couldn't reach the server. Check your connection and try again." : err.message,
-      });
+    } catch {
+      setStatus({ state: "error", key: "err.network" });
     }
   };
 
   if (status.state === "sent") {
+    const [before, after] = t("form.sentText").split("{company}");
     return (
       <div className="hh-form hh-done" role="status">
         <div className="tick">✓</div>
-        <h3>Application sent!</h3>
+        <h3>{t("form.sentTitle")}</h3>
         <p>
-          Your application and resume were sent to <strong>{status.company.name}</strong>. They'll contact you by
-          email or phone if you're shortlisted.
+          {before}<strong>{status.company.name}</strong>{after}
         </p>
         <button type="button" className="hh-btn solid" onClick={() => setStatus({ state: "idle" })}>
-          Apply for another position
+          {t("form.another")}
         </button>
       </div>
     );
@@ -98,72 +100,79 @@ function ApplyForm({ lockedCompanyId }) {
       <input type="text" name="website" value={form.website} onChange={set("website")} className="hh-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" />
       {!lockedCompanyId && (
         <label className="full">
-          <span>Company *</span>
+          <span>{t("form.company")}</span>
           <select required value={form.company} onChange={set("company")}>
-            <option value="" disabled>Choose a company…</option>
+            <option value="" disabled>{t("form.choose")}</option>
             {COMPANIES.map((c) => (
-              <option key={c.id} value={c.id}>{c.name} — {c.category}</option>
+              <option key={c.id} value={c.id}>{c.name} — {t.data(c.category)}</option>
             ))}
           </select>
         </label>
       )}
       <label className="full">
-        <span>Position applied for *</span>
-        <input required value={form.position} onChange={set("position")} placeholder="e.g. Production Operator, QA Executive, Sales" />
+        <span>{t("form.position")}</span>
+        <input required value={form.position} onChange={set("position")} placeholder={t("form.positionPh")} />
       </label>
       <label>
-        <span>Full name *</span>
+        <span>{t("form.name")}</span>
         <input required value={form.name} onChange={set("name")} autoComplete="name" />
       </label>
       <label>
-        <span>Email *</span>
+        <span>{t("form.email")}</span>
         <input required type="email" value={form.email} onChange={set("email")} autoComplete="email" />
       </label>
       <label>
-        <span>Phone *</span>
+        <span>{t("form.phone")}</span>
         <input required type="tel" value={form.phone} onChange={set("phone")} autoComplete="tel" placeholder="01X-XXX XXXX" />
       </label>
       <label>
-        <span>Experience</span>
+        <span>{t("form.experience")}</span>
         <select value={form.experience} onChange={set("experience")}>
-          <option value="">Select…</option>
-          <option>Fresh graduate / no experience</option>
-          <option>1–2 years</option>
-          <option>3–5 years</option>
-          <option>More than 5 years</option>
+          <option value="">{t("form.select")}</option>
+          {["form.exp0", "form.exp1", "form.exp2", "form.exp3"].map((k) => (
+            <option key={k}>{t(k)}</option>
+          ))}
         </select>
       </label>
       <label className="full">
-        <span>Resume / CV * <em>(PDF or Word, max {MAX_RESUME_MB} MB)</em></span>
+        <span>{t("form.resume")} <em>{t("form.resumeHint", { max: MAX_RESUME_MB })}</em></span>
         <div className={`hh-file ${file ? "has" : ""}`}>
           <input key={fileKey} type="file" accept={RESUME_TYPES.join(",")} onChange={pickFile} />
           <span className="icon">📄</span>
           <span className="txt">
             {file ? (
-              <><strong>{file.name}</strong> · {file.size < 1048576 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / 1048576).toFixed(1)} MB`} — click to change</>
+              <><strong>{file.name}</strong> · {file.size < 1048576 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / 1048576).toFixed(1)} MB`} — {t("form.change")}</>
             ) : (
-              <><strong>Click to upload</strong> or drag your resume here</>
+              <><strong>{t("form.clickUpload")}</strong> {t("form.orDrag")}</>
             )}
           </span>
         </div>
       </label>
       <label className="full">
-        <span>Tell them about yourself</span>
-        <textarea rows={4} value={form.message} onChange={set("message")} placeholder="Your skills, availability, why you'd like to join…" />
+        <span>{t("form.about")}</span>
+        <textarea rows={4} value={form.message} onChange={set("message")} placeholder={t("form.aboutPh")} />
       </label>
-      {status.state === "error" && <div className="full hh-err" role="alert">{status.msg}</div>}
+      {status.state === "error" && <div className="full hh-err" role="alert">{t(status.key, status.vars)}</div>}
       <div className="full hh-form-foot">
         <button type="submit" className="hh-btn solid" disabled={status.state === "sending"}>
-          {status.state === "sending" ? "Sending…" : "Submit application"}
+          {status.state === "sending" ? t("form.sending") : t("form.submit")}
         </button>
-        <p className="hh-hint">Your application and resume go straight to the company's hiring team.</p>
+        <p className="hh-hint">{t("form.hint")}</p>
       </div>
     </form>
   );
 }
 
 export default function HimaHalal() {
+  const [lang, setLang] = useState(initialLang);
+  const t = useMemo(() => makeT(lang), [lang]);
   const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = t("meta.title");
+    saveLang(lang);
+  }, [lang, t]);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("All");
 
@@ -194,6 +203,7 @@ export default function HimaHalal() {
   };
 
   return (
+    <LangContext.Provider value={t}>
     <div className="hh-root">
       <style>{CSS}</style>
 
@@ -203,9 +213,24 @@ export default function HimaHalal() {
             HIMA<span>HALAL</span>
           </a>
           <nav aria-label="Main">
-            <a href="#about" onClick={goSection("about")}>About</a>
-            <a href="#directory" onClick={goSection("directory")}>Directory</a>
-            <a href="#careers" onClick={goSection("careers")} className="cta">Careers</a>
+            <a href="#about" onClick={goSection("about")}>{t("nav.about")}</a>
+            <a href="#directory" onClick={goSection("directory")}>{t("nav.directory")}</a>
+            <a href="#careers" onClick={goSection("careers")} className="cta">{t("nav.careers")}</a>
+            <div className="hh-lang" role="group" aria-label={t("lang.label")}>
+              {[["en", "EN", "English"], ["ms", "BM", "Bahasa Melayu"]].map(([code, short, full]) => (
+                <button
+                  key={code}
+                  type="button"
+                  lang={code}
+                  className={lang === code ? "active" : ""}
+                  aria-pressed={lang === code}
+                  title={full}
+                  onClick={() => setLang(code)}
+                >
+                  {short}
+                </button>
+              ))}
+            </div>
           </nav>
         </div>
       </header>
@@ -214,18 +239,15 @@ export default function HimaHalal() {
         <main>
           {/* ── HERO ── */}
           <section className="hh-hero" id="top">
-            <img src="/kimar-complex.webp" alt="Aerial view of Kompleks Industri Makanan MARA (KIMAR), Batu Caves" />
+            <img src="/kimar-complex.webp" alt={t("hero.alt")} />
             <div className="hh-hero-shade" />
             <div className="hh-hero-in">
               <span className="hh-kicker">Kompleks Industri Makanan MARA · KM13 Batu Caves</span>
-              <h1>Malaysia's halal makers,<br /><em>under one roof.</em></h1>
-              <p>
-                Discover {COMPANIES.length} halal-certified food manufacturers, partner with them for OEM,
-                or apply to build your career with them.
-              </p>
+              <h1>{t("hero.title1")}<br /><em>{t("hero.title2")}</em></h1>
+              <p>{t("hero.text", { n: COMPANIES.length })}</p>
               <div className="hh-hero-btns">
-                <a href="#directory" className="hh-btn solid" onClick={goSection("directory")}>Explore manufacturers</a>
-                <a href="#careers" className="hh-btn ghost" onClick={goSection("careers")}>Apply for a job</a>
+                <a href="#directory" className="hh-btn solid" onClick={goSection("directory")}>{t("hero.explore")}</a>
+                <a href="#careers" className="hh-btn ghost" onClick={goSection("careers")}>{t("hero.apply")}</a>
               </div>
             </div>
           </section>
@@ -234,29 +256,21 @@ export default function HimaHalal() {
           <section className="hh-section hh-about" id="about">
             <div className="hh-wrap hh-about-grid">
               <div>
-                <span className="hh-eyebrow">About us</span>
-                <h2>A home for Malaysian halal food manufacturing.</h2>
-                <p>
-                  HIMAHALAL brings together the halal-certified food manufacturers operating at Kompleks
-                  Industri Makanan MARA (KIMAR) in Batu Caves, Kuala Lumpur — from chocolate and ice cream to
-                  frozen paratha, café syrups, seasonings and canned classics.
-                </p>
-                <p>
-                  Our goal is simple: make it easy for buyers, distributors and brand owners to find trusted
-                  halal producers and OEM partners, and to connect jobseekers with careers in Malaysia's halal
-                  food industry.
-                </p>
+                <span className="hh-eyebrow">{t("about.eyebrow")}</span>
+                <h2>{t("about.title")}</h2>
+                <p>{t("about.p1")}</p>
+                <p>{t("about.p2")}</p>
                 <div className="hh-pillars">
-                  <div><strong>Discover</strong><span>Browse verified company profiles, certifications and products.</span></div>
-                  <div><strong>Partner</strong><span>Every manufacturer offers OEM and private-label production.</span></div>
-                  <div><strong>Grow</strong><span>Apply directly to the companies for jobs at the complex.</span></div>
+                  <div><strong>{t("about.discover")}</strong><span>{t("about.discoverText")}</span></div>
+                  <div><strong>{t("about.partner")}</strong><span>{t("about.partnerText")}</span></div>
+                  <div><strong>{t("about.grow")}</strong><span>{t("about.growText")}</span></div>
                 </div>
               </div>
               <div className="hh-stats">
-                <div><b>{COMPANIES.length}</b><span>Halal manufacturers</span></div>
-                <div><b>{ALL_EXPORTS.size}+</b><span>Export markets</span></div>
-                <div><b>{OLDEST}</b><span>Oldest brand founded</span></div>
-                <div><b>100%</b><span>Halal certified</span></div>
+                <div><b>{COMPANIES.length}</b><span>{t("stats.makers")}</span></div>
+                <div><b>{ALL_EXPORTS.size}+</b><span>{t("stats.exports")}</span></div>
+                <div><b>{OLDEST}</b><span>{t("stats.oldest")}</span></div>
+                <div><b>100%</b><span>{t("stats.halal")}</span></div>
               </div>
             </div>
           </section>
@@ -264,21 +278,21 @@ export default function HimaHalal() {
           {/* ── DIRECTORY ── */}
           <section className="hh-section" id="directory">
             <div className="hh-wrap">
-              <span className="hh-eyebrow">Directory</span>
-              <h2>Meet the manufacturers</h2>
+              <span className="hh-eyebrow">{t("dir.eyebrow")}</span>
+              <h2>{t("dir.title")}</h2>
 
               <div className="hh-controls">
                 <input
                   className="hh-search"
-                  placeholder="Search company or brand…"
+                  placeholder={t("dir.search")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  aria-label="Search companies"
+                  aria-label={t("dir.searchAria")}
                 />
-                <div className="hh-chips" role="group" aria-label="Filter by category">
+                <div className="hh-chips" role="group" aria-label={t("dir.filterAria")}>
                   {CATEGORIES.map((c) => (
                     <button key={c} className={`hh-chip ${cat === c ? "active" : ""}`} onClick={() => setCat(c)}>
-                      {c}
+                      {t.data(c)}
                     </button>
                   ))}
                 </div>
@@ -293,20 +307,20 @@ export default function HimaHalal() {
                         <span className="hh-lot">LOT {c.lot}</span>
                       </div>
                       <div className="hh-card-body">
-                        <div className="hh-card-logo"><img src={c.logo} alt={`${c.name} logo`} /></div>
+                        <div className="hh-card-logo"><img src={c.logo} alt={t("dir.logoAlt", { name: c.name })} /></div>
                         <h3>{c.name}</h3>
-                        <div className="sub">{c.category} · Since {c.founded}</div>
+                        <div className="sub">{t.data(c.category)} · {t("dir.since", { year: c.founded })}</div>
                         <p className="tag">{c.tagline}</p>
                         <div className="hh-mini">
                           {c.certifications.slice(0, 4).map((b) => <span key={b}>{b}</span>)}
                         </div>
-                        <span className="hh-more">View profile →</span>
+                        <span className="hh-more">{t("dir.view")}</span>
                       </div>
                     </button>
                   ))}
                 </div>
               ) : (
-                <div className="hh-empty">No manufacturers match "{query}".</div>
+                <div className="hh-empty">{t("dir.empty", { q: query })}</div>
               )}
             </div>
           </section>
@@ -315,16 +329,13 @@ export default function HimaHalal() {
           <section className="hh-section hh-careers" id="careers">
             <div className="hh-wrap hh-careers-grid">
               <div>
-                <span className="hh-eyebrow light">Careers</span>
-                <h2>Build your career in halal food.</h2>
-                <p>
-                  Production, quality assurance, R&amp;D, warehouse, sales and admin — the companies at KIMAR are
-                  always looking for good people. Send your application straight to the company you want to join.
-                </p>
+                <span className="hh-eyebrow light">{t("careers.eyebrow")}</span>
+                <h2>{t("careers.title")}</h2>
+                <p>{t("careers.text")}</p>
                 <ol className="hh-steps">
-                  <li>Choose the company and the position you want.</li>
-                  <li>Fill in your details and upload your resume.</li>
-                  <li>Submit — your application goes straight to the company's hiring team.</li>
+                  <li>{t("careers.step1")}</li>
+                  <li>{t("careers.step2")}</li>
+                  <li>{t("careers.step3")}</li>
                 </ol>
               </div>
               <ApplyForm />
@@ -335,51 +346,51 @@ export default function HimaHalal() {
 
       {company && (
         <main className="hh-wrap hh-detail" key={company.id}>
-          <button className="hh-back" onClick={goSection("directory")}>← Back to directory</button>
+          <button className="hh-back" onClick={goSection("directory")}>{t("detail.back")}</button>
 
           <div className="hh-detail-hero">
-            {coverPhoto(company) && <img src={coverPhoto(company)} alt={`${company.name} facility`} />}
-            <div className="hh-detail-logo"><img src={company.logo} alt={`${company.name} logo`} /></div>
+            {coverPhoto(company) && <img src={coverPhoto(company)} alt={t("detail.facilityAlt", { name: company.name })} />}
+            <div className="hh-detail-logo"><img src={company.logo} alt={t("dir.logoAlt", { name: company.name })} /></div>
           </div>
 
           <div className="hh-detail-head">
             <div className="hh-meta">
               <span className="lot">LOT {company.lot}</span>
-              <span>{company.category}</span>
-              <span>KIMAR Batu Caves</span>
+              <span>{t.data(company.category)}</span>
+              <span>{t("detail.location")}</span>
             </div>
             <h1>{company.name}</h1>
             <p className="legal">{company.legalName} · {company.regNo}</p>
             <p className="tagline">{company.tagline}</p>
             <div className="hh-badges">
               {company.certifications.map((b) => <span key={b}>{b}</span>)}
-              {company.oem && <span className="oem">OEM AVAILABLE</span>}
+              {company.oem && <span className="oem">{t("detail.oem")}</span>}
             </div>
-            <a href="#apply" className="hh-btn solid small">Apply for a job here</a>
+            <a href="#apply" className="hh-btn solid small">{t("detail.applyHere")}</a>
           </div>
 
           <div className="hh-facts">
-            <div><span>Established</span><b>{company.founded}</b></div>
-            <div><span>Brands</span><b>{company.brands.length <= 2 ? company.brands.join(", ") : `${company.brands.length} brands`}</b></div>
-            <div><span>Export markets</span><b>{company.exports.length > 0 ? `${company.exports.length} countries` : "Domestic"}</b></div>
-            <div><span>Certifications</span><b>{company.certifications.length}</b></div>
+            <div><span>{t("detail.established")}</span><b>{company.founded}</b></div>
+            <div><span>{t("detail.brands")}</span><b>{company.brands.length <= 2 ? company.brands.join(", ") : t("detail.brandsN", { n: company.brands.length })}</b></div>
+            <div><span>{t("detail.exports")}</span><b>{company.exports.length > 0 ? t("detail.countriesN", { n: company.exports.length }) : t("detail.domestic")}</b></div>
+            <div><span>{t("detail.certs")}</span><b>{company.certifications.length}</b></div>
           </div>
 
           <div className="hh-detail-cols">
             <div>
-              <Block title="About"><p>{company.background}</p></Block>
-              {company.vision && <Block title="Vision"><p>{company.vision}</p></Block>}
+              <Block title={t("detail.about")}><p>{company.background}</p></Block>
+              {company.vision && <Block title={t("detail.vision")}><p>{company.vision}</p></Block>}
               {company.mission.length > 0 && (
-                <Block title="Mission">
+                <Block title={t("detail.mission")}>
                   {company.mission.length === 1 ? <p>{company.mission[0]}</p> : <ul>{company.mission.map((m, i) => <li key={i}>{m}</li>)}</ul>}
                 </Block>
               )}
               {company.whyChooseUs.length > 0 && (
-                <Block title={`Why choose ${company.name}`}><ul>{company.whyChooseUs.map((w, i) => <li key={i}>{w}</li>)}</ul></Block>
+                <Block title={t("detail.why", { name: company.name })}><ul>{company.whyChooseUs.map((w, i) => <li key={i}>{w}</li>)}</ul></Block>
               )}
               {company.featured && (
                 <div className="hh-featured">
-                  <span className="hh-eyebrow">Featured product</span>
+                  <span className="hh-eyebrow">{t("detail.featured")}</span>
                   <h3>{company.featured.name}</h3>
                   {company.featured.description && <p>{company.featured.description}</p>}
                   {company.featured.benefits.length > 0 && <ul>{company.featured.benefits.map((b, i) => <li key={i}>{b}</li>)}</ul>}
@@ -387,20 +398,20 @@ export default function HimaHalal() {
               )}
             </div>
             <aside>
-              {company.coreValues.length > 0 && <Block title="Core values"><Pills items={company.coreValues} /></Block>}
-              {company.bestSellers.length > 0 && <Block title="Best sellers"><Pills items={company.bestSellers} /></Block>}
-              {company.exports.length > 0 && <Block title="Exported to"><Pills items={company.exports} /></Block>}
-              <Block title="Contact">
+              {company.coreValues.length > 0 && <Block title={t("detail.values")}><Pills items={company.coreValues} /></Block>}
+              {company.bestSellers.length > 0 && <Block title={t("detail.bestSellers")}><Pills items={company.bestSellers} /></Block>}
+              {company.exports.length > 0 && <Block title={t("detail.exportedTo")}><Pills items={company.exports} /></Block>}
+              <Block title={t("detail.contact")}>
                 <div className="hh-contact">
                   {company.contact.person && <p>{company.contact.person}</p>}
                   <p><a href={`mailto:${company.contact.email}`}>{company.contact.email}</a></p>
                   {company.contact.whatsapp && <p><a href={waLink(company.contact.whatsapp)} target="_blank" rel="noreferrer">WhatsApp {company.contact.whatsapp}</a></p>}
-                  {company.contact.phone && <p>Tel {company.contact.phone}</p>}
+                  {company.contact.phone && <p>{t("detail.tel")} {company.contact.phone}</p>}
                   {company.contact.socials.map((s) => (
                     <p key={s.kind}>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.kind}: {s.handle}</a> : `${s.kind}: ${s.handle}`}</p>
                   ))}
                   {company.contact.shops?.map((s) => (
-                    <p key={s.kind}><a href={s.url} target="_blank" rel="noreferrer">Shop on {s.kind}</a></p>
+                    <p key={s.kind}><a href={s.url} target="_blank" rel="noreferrer">{t("detail.shopOn", { shop: s.kind })}</a></p>
                   ))}
                 </div>
               </Block>
@@ -408,12 +419,12 @@ export default function HimaHalal() {
           </div>
 
           {company.gallery.length > 0 && (
-            <Block title="Facility & products">
+            <Block title={t("detail.gallery")}>
               <div className="hh-gallery">
                 {company.gallery.map((g, i) => (
                   <figure key={i}>
-                    <img src={g.src} alt={`${company.name} — ${g.label}`} loading="lazy" />
-                    <figcaption>{g.label}</figcaption>
+                    <img src={g.src} alt={`${company.name} — ${t.data(g.label)}`} loading="lazy" />
+                    <figcaption>{t.data(g.label)}</figcaption>
                   </figure>
                 ))}
               </div>
@@ -422,9 +433,9 @@ export default function HimaHalal() {
 
           <section className="hh-apply" id="apply">
             <div>
-              <span className="hh-eyebrow light">Careers at {company.name}</span>
-              <h2>Want to work here?</h2>
-              <p>Upload your resume and your application goes straight to the {company.name} hiring team.</p>
+              <span className="hh-eyebrow light">{t("detail.careersAt", { name: company.name })}</span>
+              <h2>{t("detail.wantWork")}</h2>
+              <p>{t("detail.applyText", { name: company.name })}</p>
             </div>
             <ApplyForm lockedCompanyId={company.id} />
           </section>
@@ -449,17 +460,18 @@ export default function HimaHalal() {
         <div className="hh-wrap hh-footer-in">
           <div>
             <div className="hh-logo">HIMA<span>HALAL</span></div>
-            <p>Kompleks Industri Makanan MARA (KIMAR), KM13 Batu Caves, Selangor, Malaysia.</p>
+            <p>{t("footer.address")}</p>
           </div>
           <div className="links">
-            <a href="#about" onClick={goSection("about")}>About</a>
-            <a href="#directory" onClick={goSection("directory")}>Directory</a>
-            <a href="#careers" onClick={goSection("careers")}>Careers</a>
+            <a href="#about" onClick={goSection("about")}>{t("nav.about")}</a>
+            <a href="#directory" onClick={goSection("directory")}>{t("nav.directory")}</a>
+            <a href="#careers" onClick={goSection("careers")}>{t("nav.careers")}</a>
           </div>
         </div>
-        <div className="hh-wrap hh-copy">© {new Date().getFullYear()} HIMAHALAL. All rights reserved.</div>
+        <div className="hh-wrap hh-copy">© {new Date().getFullYear()} HIMAHALAL. {t("footer.rights")}</div>
       </footer>
     </div>
+    </LangContext.Provider>
   );
 }
 
@@ -477,7 +489,7 @@ function Pills({ items }) {
 }
 
 const CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
 .hh-root {
   --cream: #FAF6EF; --paper: #FFFFFF; --ink: #1B2420; --muted: #5F6A64; --line: #E6E0D4;
@@ -493,13 +505,18 @@ html { scroll-behavior: smooth; }
 /* nav */
 .hh-nav { position: sticky; top: 0; z-index: 20; background: rgba(250,246,239,.88); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .hh-nav-in { max-width: 1140px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.hh-logo { font-family: 'Fraunces', serif; font-weight: 800; font-size: 22px; letter-spacing: .02em; color: var(--green); text-decoration: none; }
+.hh-logo { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: 22px; letter-spacing: .02em; color: var(--green); text-decoration: none; }
 .hh-logo span { color: var(--terra); }
 .hh-nav nav { display: flex; gap: 6px; align-items: center; }
 .hh-nav nav a { color: var(--ink); text-decoration: none; font-weight: 500; font-size: 14.5px; padding: 8px 12px; border-radius: 999px; }
 .hh-nav nav a:hover { background: #EFE8DA; }
 .hh-nav nav a.cta { background: var(--green); color: #fff; }
 .hh-nav nav a.cta:hover { background: var(--green-2); }
+.hh-lang { display: inline-flex; margin-left: 6px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); }
+.hh-lang button { font: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: .04em; border: 0; background: transparent; color: var(--muted); padding: 5px 10px; border-radius: 999px; cursor: pointer; }
+.hh-lang button:hover { color: var(--ink); }
+.hh-lang button.active { background: var(--terra); color: #fff; }
+.hh-lang button:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
 
 /* buttons */
 .hh-btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; border: 2px solid transparent; cursor: pointer; font-family: inherit; transition: transform .15s ease, background .15s ease; }
@@ -515,8 +532,9 @@ html { scroll-behavior: smooth; }
 .hh-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hh-hero-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,30,20,.15) 0%, rgba(10,30,20,.35) 45%, rgba(8,26,17,.88) 100%); }
 .hh-hero-in { position: relative; max-width: 1140px; width: 100%; margin: 0 auto; padding: 0 24px 64px; color: #fff; }
-.hh-kicker { display: inline-block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.3); padding: 7px 12px; border-radius: 999px; backdrop-filter: blur(4px); }
-.hh-hero h1 { font-family: 'Fraunces', serif; font-weight: 800; font-size: clamp(38px, 6.4vw, 74px); line-height: 1.02; letter-spacing: -0.02em; margin: 18px 0 0; }
+.hh-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; color: #fff; background: rgba(16,37,26,.88); border: 1.5px solid #F3D27A; padding: 9px 16px; border-radius: 999px; box-shadow: 0 6px 20px -6px rgba(0,0,0,.55); backdrop-filter: blur(6px); }
+.hh-kicker::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #F3D27A; flex: none; }
+.hh-hero h1 { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: clamp(38px, 6.4vw, 74px); line-height: 1.02; letter-spacing: -0.02em; margin: 18px 0 0; }
 .hh-hero h1 em { font-style: italic; color: #F3D27A; }
 .hh-hero p { max-width: 560px; font-size: 17px; line-height: 1.6; margin: 18px 0 0; color: rgba(255,255,255,.9); }
 .hh-hero-btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
@@ -525,7 +543,7 @@ html { scroll-behavior: smooth; }
 .hh-section { padding: 88px 0; }
 .hh-eyebrow { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--terra); }
 .hh-eyebrow.light { color: #F3D27A; }
-.hh-section h2, .hh-apply h2 { font-family: 'Fraunces', serif; font-weight: 800; font-size: clamp(30px, 4vw, 46px); letter-spacing: -0.02em; line-height: 1.08; margin: 10px 0 0; }
+.hh-section h2, .hh-apply h2 { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: clamp(30px, 4vw, 46px); letter-spacing: -0.02em; line-height: 1.08; margin: 10px 0 0; }
 
 /* about */
 .hh-about { background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -539,7 +557,7 @@ html { scroll-behavior: smooth; }
 .hh-stats div { background: var(--cream); border: 1px solid var(--line); border-radius: 18px; padding: 26px 22px; }
 .hh-stats div:nth-child(1) { background: var(--green); color: #fff; border-color: var(--green); }
 .hh-stats div:nth-child(4) { background: var(--terra); color: #fff; border-color: var(--terra); }
-.hh-stats b { display: block; font-family: 'Fraunces', serif; font-size: 42px; line-height: 1; }
+.hh-stats b { display: block; font-family: 'Lora', Georgia, serif; font-size: 42px; line-height: 1; }
 .hh-stats span { display: block; margin-top: 8px; font-size: 13.5px; opacity: .85; }
 
 /* directory */
@@ -561,7 +579,7 @@ html { scroll-behavior: smooth; }
 .hh-card-body { position: relative; padding: 34px 20px 20px; display: flex; flex-direction: column; flex: 1; }
 .hh-card-logo { position: absolute; top: -28px; left: 18px; width: 56px; height: 56px; border-radius: 14px; background: #fff; border: 1px solid var(--line); box-shadow: 0 6px 16px -8px rgba(0,0,0,.3); overflow: hidden; }
 .hh-card-logo img { width: 100%; height: 100%; object-fit: contain; padding: 5px; }
-.hh-card h3 { margin: 0; font-family: 'Fraunces', serif; font-weight: 600; font-size: 20px; }
+.hh-card h3 { margin: 0; font-family: 'Lora', Georgia, serif; font-weight: 600; font-size: 20px; }
 .hh-card .sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .hh-card .tag { font-size: 13.5px; line-height: 1.55; color: #3F4A44; margin: 12px 0 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .hh-mini { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 14px; }
@@ -601,7 +619,7 @@ html { scroll-behavior: smooth; }
 .hh-btn:disabled { opacity: .6; cursor: progress; transform: none; }
 .hh-done { display: block; text-align: center; padding: 40px 28px; }
 .hh-done .tick { width: 56px; height: 56px; margin: 0 auto; border-radius: 50%; background: var(--green); color: #fff; font-size: 28px; display: grid; place-items: center; }
-.hh-done h3 { font-family: 'Fraunces', serif; font-size: 26px; margin: 16px 0 8px; }
+.hh-done h3 { font-family: 'Lora', Georgia, serif; font-size: 26px; margin: 16px 0 8px; }
 .hh-done p { color: #36413B !important; font-size: 15px !important; margin: 0 0 22px !important; line-height: 1.6; }
 
 /* detail */
@@ -615,7 +633,7 @@ html { scroll-behavior: smooth; }
 .hh-detail-head { padding: 64px 0 0; }
 .hh-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .hh-meta .lot { color: var(--terra); }
-.hh-detail h1 { font-family: 'Fraunces', serif; font-weight: 800; font-size: clamp(34px, 5.5vw, 60px); letter-spacing: -0.02em; line-height: 1.04; margin: 12px 0 6px; }
+.hh-detail h1 { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: clamp(34px, 5.5vw, 60px); letter-spacing: -0.02em; line-height: 1.04; margin: 12px 0 6px; }
 .hh-detail .legal { color: var(--muted); font-size: 14px; margin: 0; }
 .hh-detail .tagline { font-size: 18.5px; line-height: 1.5; margin: 18px 0 0; max-width: 680px; }
 .hh-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
@@ -624,7 +642,7 @@ html { scroll-behavior: smooth; }
 .hh-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 36px 0 10px; }
 .hh-facts div { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
 .hh-facts span { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
-.hh-facts b { display: block; margin-top: 6px; font-family: 'Fraunces', serif; font-size: 20px; }
+.hh-facts b { display: block; margin-top: 6px; font-family: 'Lora', Georgia, serif; font-size: 20px; }
 .hh-detail-cols { display: grid; grid-template-columns: 1.6fr 1fr; gap: 48px; }
 .hh-block { margin-top: 34px; }
 .hh-block h4 { margin: 0 0 12px; font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--terra); }
@@ -637,7 +655,7 @@ html { scroll-behavior: smooth; }
 .hh-contact a { color: var(--green); font-weight: 600; text-decoration: none; }
 .hh-contact a:hover { text-decoration: underline; }
 .hh-featured { margin-top: 34px; background: var(--paper); border: 1px solid var(--line); border-left: 5px solid var(--gold); border-radius: 16px; padding: 24px; }
-.hh-featured h3 { font-family: 'Fraunces', serif; font-size: 24px; margin: 8px 0 10px; }
+.hh-featured h3 { font-family: 'Lora', Georgia, serif; font-size: 24px; margin: 8px 0 10px; }
 .hh-featured p, .hh-featured ul { font-size: 15px; line-height: 1.7; color: #36413B; margin: 0; }
 .hh-featured ul { margin-top: 10px; padding-left: 20px; }
 .hh-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
@@ -676,6 +694,9 @@ html { scroll-behavior: smooth; }
   .hh-nav-in { gap: 8px; }
   .hh-nav nav { gap: 2px; }
   .hh-nav nav a { padding: 7px 8px; font-size: 13px; }
+  .hh-nav nav a:not(.cta) { display: none; }
+  .hh-lang { margin-left: 4px; }
+  .hh-lang button { padding: 5px 8px; font-size: 12px; }
   .hh-nav nav a.cta { padding: 7px 12px; }
   .hh-logo { font-size: 17px; }
   .hh-section { padding: 60px 0; }
